@@ -139,6 +139,48 @@ def test_sim_bus():
     print('Bus test passed.')
 
 
+def test_sim_burst():
+    """Back-to-back frames; the CPU reads each byte within one frame time."""
+    uart = UARTCore(divisor=5)
+    sim = Simulator(uart)
+    sim.add_clock(1e-6)
+    data = [0x1B, 0x5B, 0x44, 0x80, 0xFF]
+    frame = uart.divisor * 10
+
+    async def sender(ctx):
+        ctx.set(uart.rx_i, 1)
+        await ctx.tick().repeat(20)
+        for byte in data:
+            for bit in [0] + [(byte >> i) & 1 for i in range(8)] + [1]:
+                ctx.set(uart.rx_i, bit)
+                await ctx.tick().repeat(uart.divisor)
+
+    async def reader(ctx):
+        got = []
+        idle = 0
+        while len(got) < len(data) and idle < frame * 40:
+            await ctx.tick()
+            if ctx.get(uart.rx_rdy):
+                # slow CPU: read about 3/4 of a frame after the byte arrived
+                await ctx.tick().repeat(frame * 3 // 4)
+                assert not ctx.get(uart.rx_err)
+                got.append(ctx.get(uart.rx_data))
+                ctx.set(uart.rx_ack, 1)
+                await ctx.tick()
+                ctx.set(uart.rx_ack, 0)
+                assert not ctx.get(uart.rx_ovf)
+                idle = 0
+            else:
+                idle += 1
+        assert got == data, got
+
+    sim.add_testbench(sender, background=True)
+    sim.add_testbench(reader)
+    sim.run()
+    print('Burst test passed.')
+
+
 if __name__ == '__main__':
     test_sim_core()
     test_sim_bus()
+    test_sim_burst()

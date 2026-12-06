@@ -12,15 +12,17 @@ Registers (word addresses; the port is 2 address bits x 16 data bits):
                     software never loses a byte and never has to poll TX.
              read:  return the received byte, zero-extended, and consume it.
                     Reading while RX available = 0 returns stale data and
-                    consumes nothing: check STATUS first.
+                    consumes nothing: check STATUS first. The receiver has a
+                    shift register and one holding register, so a byte can
+                    wait for one whole frame time while the next one arrives.
   1  STATUS  read only (a write is accepted and ignored)
                bit 0  TX ready   the transmitter is idle
                bit 1  RX avail   a received byte is waiting in DATA
                bit 2  RX error   framing error in the waiting byte
                                  (only meaningful while RX avail = 1)
-               bit 3  RX overrun a frame started while the previous byte was
-                                 still unread; that frame is lost. Stays set
-                                 until the next frame starts after a read.
+               bit 3  RX overrun a frame ended while the previous byte was still
+                                 unread; that frame is lost. Cleared by the
+                                 next DATA read.
   2,3 reserved: read as 0, writes ignored.
 
 Port behavior (see memory_port.py):
@@ -111,36 +113,47 @@ class UARTCore(Elaboratable):
                     tx_phase.eq(self.divisor - 1),
                 ]
 
+        # The shift register is separate from the holding register that the
+        # CPU reads, so the next frame can start while the previous byte waits
+        # to be read: software has a whole frame time, not half a bit.
         rx_phase = Signal(range(self.divisor))
         rx_shreg = Signal(1 + self.data_bits + 1, init=-1)
         rx_count = Signal(range(len(rx_shreg) + 1))
+        rx_next = Signal(len(rx_shreg))
+        m.d.comb += rx_next.eq(Cat(rx_shreg[1:], self.rx_i))
 
-        m.d.comb += self.rx_data.eq(rx_shreg[1:-1])
+        with m.If(self.rx_ack):
+            m.d.sync += [
+                self.rx_rdy.eq(0),
+                self.rx_ovf.eq(0),
+            ]
         with m.If(rx_count == 0):
-            m.d.comb += self.rx_err.eq(~(~rx_shreg[0] & rx_shreg[-1]))
             with m.If(~self.rx_i):
-                with m.If(self.rx_ack | ~self.rx_rdy):
-                    m.d.sync += [
-                        self.rx_rdy.eq(0),
-                        self.rx_ovf.eq(0),
-                        rx_count.eq(len(rx_shreg)),
-                        rx_phase.eq(self.divisor // 2),
-                    ]
-                with m.Else():
-                    m.d.sync += self.rx_ovf.eq(1)
-            with m.If(self.rx_ack):
-                m.d.sync += self.rx_rdy.eq(0)
+                m.d.sync += [
+                    rx_count.eq(len(rx_shreg)),
+                    rx_phase.eq(self.divisor // 2),
+                ]
         with m.Else():
             with m.If(rx_phase != 0):
                 m.d.sync += rx_phase.eq(rx_phase - 1)
             with m.Else():
                 m.d.sync += [
-                    rx_shreg.eq(Cat(rx_shreg[1:], self.rx_i)),
+                    rx_shreg.eq(rx_next),
                     rx_count.eq(rx_count - 1),
                     rx_phase.eq(self.divisor - 1),
                 ]
                 with m.If(rx_count == 1):
-                    m.d.sync += self.rx_rdy.eq(1)
+                    # The stop bit is in: hand the frame over. A frame that
+                    # finds the holding register still full is lost.
+                    with m.If(self.rx_rdy & ~self.rx_ack):
+                        m.d.sync += self.rx_ovf.eq(1)
+                    with m.Else():
+                        m.d.sync += [
+                            self.rx_data.eq(rx_next[1:-1]),
+                            self.rx_err.eq(~(~rx_next[0] & rx_next[-1])),
+                            self.rx_rdy.eq(1),
+                            self.rx_ovf.eq(0),
+                        ]
 
         return m
 
@@ -197,8 +210,8 @@ class UART(Component):
             core.rx_err & core.rx_rdy,      # bit 2: framing error (see note)
             core.rx_ovf,                    # bit 3: overrun
         )
-        # rx_err is computed from the idle shift register, so it reads 1 while
-        # nothing has been received; mask it with rx_rdy.
+        # rx_err belongs to the byte in the holding register: mask it with
+        # rx_rdy.
 
         # Read response: data is captured on the accept edge, before rx_ack
         # takes effect.
