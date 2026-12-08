@@ -315,7 +315,13 @@ class CPU(Component):
         ptr_inc = (ptr_group & (ptr_kind == 1)) | str_inc
         ptr_dec = (ptr_group & (ptr_kind == 2)) | str_dec
         # [tos]: the address is TOS
-        tos_ptr = ptr_group & (ptr_kind == 3)
+        tos_data = ptr_group & (ptr_kind == 3)
+        # 0011 00 e: [tos] again, but in the parameter stack space (the code
+        # was reserved in the string group); 01 0011 e: [pfp + imm16], the
+        # byte offset in the word that follows, also in the parameter stack
+        tos_stk = str_group & (ptr_kind == 0)
+        tos_ptr = tos_data | tos_stk
+        pfp_wide = is_gen & (op_field[1:7] == 0b010011)
         abs_mode = is_gen & (op_field[1:7] == 0b010000)
         abs_any = abs_mode | str_abs
         imm16_mode = is_gen & (op_field == 0b0100010)
@@ -323,13 +329,17 @@ class CPU(Component):
         sp_k = op_field[1:6]
         sp_stack = sp_mode & (sp_k < 4)
         sp_mem = sp_mode & (sp_k >= 4)
-        needs_extra = imm16_mode | abs_any | is_call_abs | is_jmp_abs
+        needs_extra = (
+                imm16_mode | abs_any | pfp_wide | is_call_abs | is_jmp_abs
+        )
         mem_operand = (
-                (is_pfp & ~is_lea) | ptr_mode | abs_any | sp_mem | tos_ptr
+                (is_pfp & ~is_lea) | ptr_mode | abs_any | pfp_wide | sp_mem
+                | tos_ptr
         )
         # the operands that exist: an item of the stack has no sign flag
         gen_ok = (
-                reg_ok | ptr_group | str_mode | abs_mode | imm16_mode
+                reg_ok | ptr_group | tos_stk | str_mode | abs_mode | pfp_wide
+                | imm16_mode
                 | (sp_mode & ~(sp_stack & e))
         )
         ok_ld = is_ld & (~is_gen | gen_ok)
@@ -385,6 +395,8 @@ class CPU(Component):
             m.d.comb += ea.eq(pfp + off)
         with m.Elif(abs_any):
             m.d.comb += ea.eq(extra)
+        with m.Elif(pfp_wide):
+            m.d.comb += ea.eq(pfp + extra)
         with m.Elif(ptr_mode):
             m.d.comb += ea.eq(mbp + midx_eff)
         with m.Elif(tos_ptr):
@@ -499,7 +511,10 @@ class CPU(Component):
         ))
 
         # sign extension flag of byte loads through pointers
-        sx = (ptr_mode | tos_ptr | abs_any | sp_mem) & s & e & ~is_swap
+        sx = (
+                (ptr_mode | tos_ptr | abs_any | pfp_wide | sp_mem)
+                & s & e & ~is_swap
+        )
         byte = Signal(8)
         m.d.comb += byte.eq(Mux(lane, resp.data[8:16], resp.data[0:8]))
 
@@ -712,7 +727,7 @@ class CPU(Component):
                 m.next = 'RESET_SOFT'
 
         def data_space():
-            with m.If(is_pfp | sp_mem):
+            with m.If(is_pfp | sp_mem | pfp_wide | tos_stk):
                 m.d.comb += self.space.eq(Space.PSTACK)
             with m.Else():
                 m.d.comb += self.space.eq(Space.DATA)

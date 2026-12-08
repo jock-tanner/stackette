@@ -70,7 +70,8 @@ def i_gen(op, dd, s, mode, x, extra=None, e=0):
     logical mode: 0 register x, 1 2 3 [mbp+midx] and its post-increment and
     pre-decrement forms, 4 #imm16, 5 [abs], 6 [sp+k] (k = x), 7 [tos], 8 9 the
     string forms of the post-increment and pre-decrement modes, 10 the string
-    form of [abs]. `e`
+    form of [abs], 11 [pfp+imm16] (the offset in bytes is `extra`), 12 [tos]
+    in the parameter stack space (7 is the data space). `e`
     (or the bit 0 of x in the modes 1 2 3 7) is the sign-extension flag of
     byte loads. The operand field is a prefix code, see gen_operand.
     """
@@ -86,6 +87,10 @@ def i_gen(op, dd, s, mode, x, extra=None, e=0):
         f = 0x24 | (x & 1 | e)
     elif mode == 5:
         f = 0x20 | (x & 1 | e)
+    elif mode == 11:
+        f = 0x26 | (x & 1 | e)
+    elif mode == 12:
+        f = 0x18 | (x & 1 | e)
     elif mode == 4:
         f = 0x22
     else:
@@ -105,6 +110,9 @@ def gen_operand(w):
                     instruction repeats until MIDX is 0, and is skipped
                     if MIDX is 0 already; the logical mode is that of mm
         01 0000 e   [abs16]
+        01 0011 e   [pfp+imm16], a signed byte offset in the word that follows;
+                    in the parameter stack space
+        001 1 00 e  [tos] in the parameter stack space
         01 0010 e   [abs16] again and again: MIDX is the byte count and goes
                     down by the size until 0 (skipped if it is 0); the logical
                     mode is that of [abs16]
@@ -119,6 +127,10 @@ def gen_operand(w):
         return (7 if kind == 3 else kind + 1), 0, f & 1
     if f >> 3 == 0b0011 and (f >> 1) & 3 in (1, 2):
         return ((f >> 1) & 3) + 1, 0, f & 1
+    if f >> 3 == 0b0011 and (f >> 1) & 3 == 0:
+        return 12, 0, f & 1
+    if f >> 1 == 0b010011:
+        return 11, 0, f & 1
     if f >> 1 in (0b010000, 0b010010):
         return 5, 0, f & 1
     if f == 0b0100010:
@@ -259,7 +271,7 @@ class Ref:
             if target is None and self.midx != 0:
                 return (next_ip - 4) & 0xffff
             return target
-        if w >> 14 != 2 or w & 0x78 != 0x18:
+        if w >> 14 != 2 or w & 0x78 != 0x18 or (w >> 1) & 3 not in (1, 2):
             return self.step1(words, next_ip)
         if self.midx == 0:
             return None
@@ -303,7 +315,7 @@ class Ref:
         """Words in the instruction that starts with w."""
         fmt = w >> 14
         if fmt == 2:
-            return 2 if gen_operand(w) is not None and gen_operand(w)[0] in (4, 5) else 1
+            return 2 if gen_operand(w) is not None and gen_operand(w)[0] in (4, 5, 11) else 1
         if fmt == 3 and (w >> 12) & 3 == 3 and w & 0x800:
             return 2 if (w >> 6) & 31 in (MISC_CALL_ABS, MISC_JMP_ABS) else 1
         return 1
@@ -606,7 +618,9 @@ class Ref:
             ea = self.ea_ptr(mode, s)
         elif mode == 5:
             ea = words[1]
-        elif mode == 7:
+        elif mode == 11:
+            ea = (self.pfp + sext(words[1], 16)) & 0xffff
+        elif mode in (7, 12):
             ea = self.item(0)
         else:
             ea = (self.psp + 2 * x) & 0xffff
@@ -642,7 +656,9 @@ class Ref:
             ea = self.ea_ptr(mode, s)
         elif mode == 5:
             ea = words[1]
-        elif mode == 7:
+        elif mode == 11:
+            ea = (self.pfp + sext(words[1], 16)) & 0xffff
+        elif mode in (7, 12):
             ea = self.item(0)
         else:
             ea = (self.psp + 2 * x) & 0xffff     # mode 6, k >= 4
@@ -676,9 +692,11 @@ class Ref:
             self.ptr_after(mode, s)
         elif mode == 5:
             self.wr(words[1], s, v)
+        elif mode == 11:
+            self.wr((self.pfp + sext(words[1], 16)) & 0xffff, s, v)
         elif mode == 6:
             self.wr((self.psp + 2 * x) & 0xffff, s, v)
-        elif mode == 7:
+        elif mode in (7, 12):
             # dd 1 and 3 only: TOS is still the address after the pop
             self.wr(self.item(0), s, v)
 
@@ -777,7 +795,9 @@ class Program:
         A random instruction `op` with a source operand; d = depth before it.
         """
         r = self.rng
-        kind = r.choice(['imm8', 'reg', 'imm16', 'pfp', 'ptr', 'abs', 'sp'])
+        kind = r.choice(
+            ['imm8', 'reg', 'imm16', 'pfp', 'pfpw', 'ptr', 'abs', 'sp']
+        )
         if kind == 'imm8':
             return i_imm8(op, dd, r.getrandbits(8))
         if kind == 'reg':
@@ -794,6 +814,14 @@ class Program:
                     -min(d, 64), 64 if self.frame is None else max(self.frame[0], 1)
                 )
             )
+        if kind == 'pfpw':
+            lo = -min(d, 64)
+            hi = 64 if self.frame is None else max(self.frame[0], 1)
+            off = 2 * r.randrange(lo, hi) + (s and r.getrandbits(1))
+            if self.frame is None and r.random() < 0.3:
+                # beyond what a frame operand reaches
+                off = 2 * r.randrange(64, 200) + (s and r.getrandbits(1))
+            return i_gen(op, dd, s, 11, 0, off, s and r.getrandbits(1))
         if kind == 'ptr':
             return i_gen(op, dd, s, r.choice([1, 2, 3]), s and r.getrandbits(1))
         if kind == 'abs':
@@ -911,21 +939,22 @@ class Program:
         self.push_imm16(self.addr_far())
         d = self.depth      # with the pointer
         kind = r.choice(['ld', 'alu', 'st', 'swap'])
+        tm = r.choice([7, 12])      # the data space or the stack space form
         if kind == 'ld':
             dds = [0, 2, 3] + ([1] if d >= 2 else [])
             dd = r.choice(dds)
-            self.emit(i_gen(OP_LD, dd, s, 7, 0), 1 if dd >= 2 else 0)
+            self.emit(i_gen(OP_LD, dd, s, tm, 0), 1 if dd >= 2 else 0)
         elif kind == 'alu':
             dds = [0] + ([1, 2, 3] if d >= 2 else [])
             dd = r.choice(dds)
             op = r.randrange(OP_ADD, OP_BIC + 1)
-            self.emit(i_gen(op, dd, s, 7, 0), -1 if dd >= 2 else 0)
+            self.emit(i_gen(op, dd, s, tm, 0), -1 if dd >= 2 else 0)
         elif kind == 'st' and d >= 2:
             dd = r.choice([1, 3])
-            self.emit(i_gen(OP_ST, dd, s, 7, 0), -1 if dd == 3 else 0)
+            self.emit(i_gen(OP_ST, dd, s, tm, 0), -1 if dd == 3 else 0)
         else:
             dd = r.choice([0, 1] if d >= 2 else [0])
-            self.emit(i_gen(OP_SWAP, dd, s, 7, 0))
+            self.emit(i_gen(OP_SWAP, dd, s, tm, 0))
         return True
 
     def swap_one(self):
@@ -943,6 +972,9 @@ class Program:
             n = self.pfp_store(d)
             if n is None:
                 kind = 'abs'
+            elif r.random() < 0.4:
+                self.emit(i_gen(OP_SWAP, dd, s, 11, 0, 2 * n))
+                return True
             else:
                 self.emit(i_pfp(OP_SWAP, dd, s, n))
                 return True
@@ -984,11 +1016,11 @@ class Program:
         # depth when the destination is evaluated
         d = self.depth - (1 if dd >= 2 else 0)
         s = r.getrandbits(1)
-        kinds = ['pfp', 'ptr', 'abs', 'null', 'sr']
+        kinds = ['pfp', 'pfpw', 'ptr', 'abs', 'null', 'sr']
         if d >= 1:
             kinds.append('sp')
         kind = r.choice(kinds)
-        if kind == 'pfp' and self.pfp_store(d) is None:
+        if kind in ('pfp', 'pfpw') and self.pfp_store(d) is None:
             kind = 'null'
         if kind == 'null':
             ins = i_gen(OP_ST, dd, s, 0, REG_NULL)
@@ -996,6 +1028,9 @@ class Program:
             ins = i_gen(OP_ST, dd, s, 0, REG_SR)
         elif kind == 'pfp':
             ins = i_pfp(OP_ST, dd, s, self.pfp_store(d))
+        elif kind == 'pfpw':
+            off = 2 * self.pfp_store(d) + (s and r.getrandbits(1))
+            ins = i_gen(OP_ST, dd, s, 11, 0, off)
         elif kind == 'ptr':
             ins = i_gen(OP_ST, dd, s, r.choice([1, 2, 3]), 0)
         elif kind == 'abs':

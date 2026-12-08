@@ -135,7 +135,14 @@ Operands (st takes no immediate):
                         space, `st ...!, tos` fills one, `add tos, ...!` sums
     [expr]              absolute 16-bit byte address
     [sp+k]              stack item k (0 = TOS), k = 0..31
-    [pfp+n]             frame-relative, n = even byte offset -128..126
+    [pfp+n]             frame-relative, n = even byte offset -128..126. Any other
+                        number (odd, or outside the range) makes the wide form
+                        `[pfp+n]w`, n = a signed 16-bit byte offset in the word
+                        that follows; `w` can also be written to force it. A
+                        label as n needs the explicit `w` outside the narrow
+                        range. Not for lea, which only has the narrow form.
+    [ptos]              like [tos], but the pointer is an address in the parameter
+                        stack space: the same instructions, st [ptos] included
 
 expr: a number (decimal, 0x hex, 'c' character) or a label.
 """
@@ -219,6 +226,11 @@ def parse_operand(text):
         return ('sp', STACK_ITEMS[t.lower()])
     if t.lower() in REGS:
         return ('reg', REGS[t.lower()])
+    if t.startswith('[') and t.endswith(']w'):
+        inner = t[1:-2].replace(' ', '')
+        if not inner.lower().startswith('pfp'):
+            raise AsmError('only [pfp+n] has the wide form: [pfp+n]w')
+        return ('pfpw', inner[3:].replace('+-', '-') or '0')
     if t.startswith('[') and t.endswith(']*'):
         low = t[1:-2].replace(' ', '').lower()
         if low == 'mbp+midx++':
@@ -239,10 +251,12 @@ def parse_operand(text):
             return ('ptr', 3)
         if low == 'tos':
             return ('tos', None)
+        if low == 'ptos':
+            return ('ptos', None)
         if low.startswith('sp+'):
             return ('sp', inner[3:])
         if low.startswith('pfp'):
-            return ('pfp', inner[3:] or '0')
+            return ('pfp', inner[3:].replace('+-', '-') or '0')
         return ('abs', inner)
     raise AsmError(f'cannot parse operand {text!r}')
 
@@ -260,11 +274,14 @@ def w_pfp(op, dd, s, f):
 #   000 0rrr    register r: 0 null, 1 sp, 2 mbp, 3 midx, 6 sr, 7 ip
 #   001 0 mm e  mm: 0 [mbp+midx], 1 [mbp+midx++], 2 [mbp+--midx], 3 [tos]
 #   001 1 mm e  mm 1 and 2 only: the same, repeated until midx is 0
+#   001 1 00 e  [tos] with the pointer in the parameter stack space
+#   01 0011 e   [pfp+imm16], in the parameter stack space
 #   01 0010 e   [abs16] repeated, midx counts down by the size to 0
 #   01 0000 e   [abs16]
 #   01 0001 0   #imm16
 #   1 kkkkk e   [sp+k]
 F_REG, F_PTR, F_ABS, F_IMM16, F_SP = 0, 0x10, 0x20, 0x22, 0x40
+F_PTOS, F_PFPW = 0x18, 0x26
 
 
 def w_gen(op, dd, s, field, extra=None):
@@ -446,14 +463,21 @@ def encode(mnemonic, operands, labels, pc=0):
         raise AsmError(f'{dd_name!r} is not a stack operand of {name} ({", ".join(dds)})')
     dd = dds[dd_name]
     kind, arg = operand
+    if kind == 'pfp' and is_number(arg):
+        n = val(arg)
+        if n % 2 or not -128 <= n <= 126:
+            kind = 'pfpw'
     if suffix == 'bs' and (
         name != 'ld'
-        or kind not in ('ptr', 'str', 'tos', 'abs', 'absstr', 'sp')
+        or kind not in (
+            'ptr', 'str', 'tos', 'ptos', 'abs', 'absstr', 'sp', 'pfpw'
+        )
         or (kind == 'sp' and val(arg) < 4)
     ):
         raise AsmError(
             'the .bs form exists only for ld from memory through a pointer '
-            '([mbp+midx] forms, [tos]), [abs] and [sp+k] with k >= 4'
+            '([mbp+midx] forms, [tos], [ptos]), [abs], [pfp+n]w and [sp+k] '
+            'with k >= 4'
         )
     if name == 'swap':
         if dd > 1:
@@ -475,9 +499,11 @@ def encode(mnemonic, operands, labels, pc=0):
         return w_gen(op, dd, s, F_PTR | (arg - 1) << 1 | sx)
     if kind == 'str':
         return w_gen(op, dd, s, F_PTR | 8 | (arg - 1) << 1 | sx)
-    if kind == 'tos':
+    if kind in ('tos', 'ptos'):
         if name == 'st' and dd not in (1, 3):
-            raise AsmError('st [tos] takes its value from nos or under')
+            raise AsmError(f'st [{kind}] takes its value from nos or under')
+        if kind == 'ptos':
+            return w_gen(op, dd, s, F_PTOS | sx)
         return w_gen(op, dd, s, F_PTR | 3 << 1 | sx)
     if kind == 'abs':
         return w_gen(op, dd, s, F_ABS | sx, val(arg))
@@ -488,10 +514,18 @@ def encode(mnemonic, operands, labels, pc=0):
         if not 0 <= k <= 31:
             raise AsmError('[sp+k]: k must be 0..31')
         return w_gen(op, dd, s, F_SP | k << 1 | sx)
+    if kind == 'pfpw':
+        n = val(arg)
+        if not -0x8000 <= n <= 0x7fff:
+            raise AsmError('[pfp+n]w: n must be -32768..32767')
+        return w_gen(op, dd, s, F_PFPW | sx, n)
     if kind == 'pfp':
         n = val(arg)
         if n % 2 or not -128 <= n <= 126:
-            raise AsmError('[pfp+n]: n must be an even byte offset -128..126')
+            raise AsmError(
+                '[pfp+n]: n must be an even byte offset -128..126 here: '
+                'write [pfp+n]w for a wider or odd one'
+            )
         return w_pfp(op, dd, s, n // 2)
     raise AsmError('bad operand')
 

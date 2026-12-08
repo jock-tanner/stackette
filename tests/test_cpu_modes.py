@@ -4,7 +4,8 @@ reset, the context device, and the asynchronous fault of a write-back of the
 stack cache.
 
 hwtest/hw7_modes.asm, hw8_mmu.asm, hw9_irq.asm, hw10_swap.asm,
-hw11_uart_irq.asm, hw12_muldiv.asm and hw13_lea_ptr.asm are run on the whole
+hw11_uart_irq.asm, hw12_muldiv.asm, hw13_lea_ptr.asm and hw36_stackspace.asm
+are run on the whole
 System (CPU, arbiter, MMU, memory select, peripheral bus with the context device, the MMU
 registers, the interrupt controller and the timer).
 The flash (holding the program) and the SDRAM are behavioral models with
@@ -157,6 +158,7 @@ def run_program(
     ('hw20_timer.asm', b'ACBTTTSRZ', 120000, ()),
     ('hw21_setjmp.asm', b'ABCDEFGHZ', 60000, ()),
     ('hw22_unaligned.asm', b'ABCDEFGH', 12000, ()),
+    ('hw36_stackspace.asm', b'ABCDEFGH', 16000, ()),
 ])
 @pytest.mark.parametrize('seed, p_ready', [(1, 1.0), (2, 0.5)])
 def test_sync_mmu(name, expected, cycles, received, seed, p_ready):
@@ -211,6 +213,16 @@ def test_lea(seed, p_ready):
     expected = b'ABCDEFGHI'
     # LEA and [tos]: addresses of frame items, pointers on the stack
     out, seen = run_program('hw13_lea_ptr.asm', seed, 8000, p_ready, expected)
+    assert out == expected, f'seed {seed}: the output is {out!r}'
+
+
+@pytest.mark.parametrize('seed, p_ready', [(1, 1.0), (2, 0.6), (3, 0.3)])
+def test_stackspace(seed, p_ready):
+    expected = b'ABCDEFGH'
+    # [pfp+imm16] and [ptos]: the stack space, where the data space is another
+    out, seen = run_program(
+        'hw36_stackspace.asm', seed, 8000, p_ready, expected
+    )
     assert out == expected, f'seed {seed}: the output is {out!r}'
 
 

@@ -510,7 +510,11 @@ class SystemModel(Ref):
         e = f & 1
         reg = f < 16
         ptr = f >> 3 == 2 or (f >> 3 == 3 and (f >> 1) & 3 in (1, 2))
-        tos_ptr = ptr and (f >> 1) & 3 == 3
+        # [tos] in the data space (001 0 11 e) and in the stack space
+        # (001 1 00 e)
+        tos_ptr = f >> 1 in (0xb, 0xc)
+        # [pfp+imm16], in the stack space
+        ptr = ptr or f >> 1 == 0x13 or f >> 1 == 0xc
         absm = f >> 1 in (0x10, 0x12)
         imm16 = f == 0x22
         spm = bool(f & 0x40)
@@ -533,7 +537,7 @@ class SystemModel(Ref):
         if fmt == 2:
             from cpu_model import gen_operand
             g = gen_operand(w)
-            if g is not None and g[0] == 6:
+            if g is not None and g[0] in (6, 11, 12):
                 return PSTACK
         return DATA
 
