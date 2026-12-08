@@ -182,7 +182,7 @@ start:  ld push, [0xf02e]       ; interrupt ID, 0 after power-up
 ; context resets, and the counter tells which one is next
 i1:     .word 0xa043            ; ld [sp+1] with e: not a stack item with e
         bra fail
-i2:     .word 0xa01e            ; 001 11xx (0011 00e is [tos] in stack space)
+i2:     .word 0xa018            ; 001 1 00 e
         bra fail
 i3:     .word 0xa023            ; 01 0001 1
         bra fail

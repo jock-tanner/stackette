@@ -90,7 +90,7 @@ def i_gen(op, dd, s, mode, x, extra=None, e=0):
     elif mode == 11:
         f = 0x26 | (x & 1 | e)
     elif mode == 12:
-        f = 0x18 | (x & 1 | e)
+        f = 0x1e | (x & 1 | e)
     elif mode == 4:
         f = 0x22
     else:
@@ -127,7 +127,7 @@ def gen_operand(w):
         return (7 if kind == 3 else kind + 1), 0, f & 1
     if f >> 3 == 0b0011 and (f >> 1) & 3 in (1, 2):
         return ((f >> 1) & 3) + 1, 0, f & 1
-    if f >> 3 == 0b0011 and (f >> 1) & 3 == 0:
+    if f >> 3 == 0b0011 and (f >> 1) & 3 == 3:
         return 12, 0, f & 1
     if f >> 1 == 0b010011:
         return 11, 0, f & 1

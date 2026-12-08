@@ -316,10 +316,10 @@ class CPU(Component):
         ptr_dec = (ptr_group & (ptr_kind == 2)) | str_dec
         # [tos]: the address is TOS
         tos_data = ptr_group & (ptr_kind == 3)
-        # 0011 00 e: [tos] again, but in the parameter stack space (the code
+        # 0011 11 e: [tos] again, but in the parameter stack space (the code
         # was reserved in the string group); 01 0011 e: [pfp + imm16], the
         # byte offset in the word that follows, also in the parameter stack
-        tos_stk = str_group & (ptr_kind == 0)
+        tos_stk = str_group & (ptr_kind == 3)
         tos_ptr = tos_data | tos_stk
         pfp_wide = is_gen & (op_field[1:7] == 0b010011)
         abs_mode = is_gen & (op_field[1:7] == 0b010000)

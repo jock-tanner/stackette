@@ -273,15 +273,15 @@ def w_pfp(op, dd, s, f):
 # load sign-extending):
 #   000 0rrr    register r: 0 null, 1 sp, 2 mbp, 3 midx, 6 sr, 7 ip
 #   001 0 mm e  mm: 0 [mbp+midx], 1 [mbp+midx++], 2 [mbp+--midx], 3 [tos]
-#   001 1 mm e  mm 1 and 2 only: the same, repeated until midx is 0
-#   001 1 00 e  [tos] with the pointer in the parameter stack space
+#   001 1 mm e  mm 1 and 2 are strings, 3 is [ptos], 0 is reserved: the same, repeated until midx is 0
+#   001 1 11 e  [tos] with the pointer in the parameter stack space
 #   01 0011 e   [pfp+imm16], in the parameter stack space
 #   01 0010 e   [abs16] repeated, midx counts down by the size to 0
 #   01 0000 e   [abs16]
 #   01 0001 0   #imm16
 #   1 kkkkk e   [sp+k]
 F_REG, F_PTR, F_ABS, F_IMM16, F_SP = 0, 0x10, 0x20, 0x22, 0x40
-F_PTOS, F_PFPW = 0x18, 0x26
+F_PTOS, F_PFPW = 0x1e, 0x26
 
 
 def w_gen(op, dd, s, field, extra=None):
