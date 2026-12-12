@@ -133,16 +133,17 @@ instructions extends byte operands with zero.
 This is the most complex part of dyadic instruction variants in both function
 and encoding.
 
-| Bit layout             | Addressing mode                                                                                                                                 |
-|------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| `000 rrrr`             | register, encoded in `r`                                                                                                                        |
-| `0010 mm e`            | `m`=0: index `[MBP + MIDX]`<br/>`m`=1: post-increment `[MBP + MIDX++]`<br/>`m`=2: pre-decrement `[MBP + --MIDX]`<br/>`m`=3: TOS-related `[TOS]` |
-| `0011 mm e`            | `m`=1: post-increment string mode `[MBP + MIDX++]*`<br/>`m`=2: pre-decrement string mode `[MBP + --MIDX]*`<br/>`m`=0, 3: reserved               |
-| `010000 e`             | absolute `[abs16]`, address word follows                                                                                                        |
-| `010010 e`             | absolute string `[abs16]*` with address word, `MIDX` is the byte count                                                                          |
-| `0100010`              | immediate `#imm16`, source word follows (illegal with ST)                                                                                       |
-| `0100011` to `0111111` | reserved                                                                                                                                        | 
-| `1 kkkkk e`            | PSP-relative `[PSP+2k]`, `kkkkk` is unsigned.<br/>`[PSP+0]` is TOS, and `[PSP+1]` is NOS                                                        |
+| Bit layout             | Addressing mode                                                                                                                                                              | Space                              |
+|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------|
+| `000 rrrr`             | register, encoded in `r`                                                                                                                                                     |                                    |
+| `0010 mm e`            | `m`=0: index `[MBP + MIDX]`<br/>`m`=1: post-increment `[MBP + MIDX++]`<br/>`m`=2: pre-decrement `[MBP + --MIDX]`<br/>`m`=3: TOS-related `[TOS]`                              | data                               |
+| `0011 mm e`            | `m`=0: reserved<br/>`m`=1: post-increment string mode `[MBP + MIDX++]*`<br/>`m`=2: pre-decrement string mode `[MBP + --MIDX]*`<br/>`m`=3: TOS-related `[TOS]` in stack space | &nbsp;<br/>data<br/>data<br/>stack |
+| `010000 e`             | absolute `[abs16]`, address word follows                                                                                                                                     | data                               |
+| `010010 e`             | absolute string `[abs16]*` with address word, `MIDX` is the byte count                                                                                                       | data                               |
+| `0100010`              | immediate `#imm16`, source word follows (illegal with ST)                                                                                                                    |                                    |
+| `010011 e`             | `[PFP + imm16]` long frame mode                                                                                                                                              | stack                              |
+| `0101000` to `0111111` | reserved                                                                                                                                                                     |                                    | 
+| `1 kkkkk e`            | PSP-relative `[PSP+2k]`, `kkkkk` is unsigned.<br/>`[PSP+0]` is TOS, and `[PSP+1]` is NOS                                                                                     | stack                              |
 
 **String mode** means an instruction repeated until a condition is met: `MIDX`==0.
 String mode with `MIDX`==0 on entry means “nothing to do”.
