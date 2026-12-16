@@ -1787,7 +1787,7 @@ class CPUTop(Elaboratable):
         # connect the system to the memories and the UART
         m.submodules.sdram = sdram = DE0NanoSDRAM()
         m.submodules.flash = flash = DE0NanoSPIFlash()
-        m.submodules.uart = uart = UART(divisor=round(50_000_000 / 38_400))
+        m.submodules.uart = uart = UART(divisor=round(50_000_000 / 115_200))
         connect(m, flash.bus, system.flash)
         connect(m, sdram.bus, system.ram)
         connect(m, uart.bus, system.uart)
