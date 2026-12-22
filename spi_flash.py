@@ -4,7 +4,10 @@ Read-only SPI NOR flash reader (MX25L8005 and compatible) behind a MemoryPort.
 Platform independent: it only talks to an SPIFlashPins signature. See
 de0nano_spi_flash.py for the board pin mapping.
 
-  * 8 Mbit = 1 MiB = 512 Ki words of 16 bit, so the word address is 19 bits.
+  * The window is 1 MiB = 512 Ki words of 16 bit, so the word address is 19
+    bits. `base` is where the window starts in the chip, a multiple of 1 MiB
+    (the 24-bit SPI address is {base, word address, 0}): 0 for the MX25L8005,
+    1 MiB for the EPCS64 whose first megabyte holds the FPGA configuration.
   * Words are little-endian: the byte at the even address is the low byte.
   * Only reads are supported. A write request is accepted and silently
     dropped. Byte enables are ignored (every read returns a full word).
@@ -49,9 +52,12 @@ class SPIFlashReader(wiring.Component):
     bus: In(MemoryPort(FLASH_ADDR_WIDTH))
     spi: Out(SPIFlashPins())
 
-    def __init__(self, *, half_period=2, cs_high_cycles=8):
+    def __init__(self, *, half_period=2, cs_high_cycles=8, base=0):
         super().__init__()
         assert half_period >= 2, 'need at least 2 cycles per SCLK half period'
+        assert base % (1 << 20) == 0 and 0 <= base < (1 << 24), \
+            'base is a multiple of 1 MiB inside the 16 MiB of a 24-bit address'
+        self.base = base
         self.half_period = half_period
         self.cs_high_cycles = cs_high_cycles
 
@@ -83,8 +89,8 @@ class SPIFlashReader(wiring.Component):
         def begin(addr):
             """Select the chip and start a fresh READ at word address `addr`."""
             return [
-                # command, 24-bit byte address = {0000, word address, 0}
-                sh_out.eq(Cat(Const(0, 1), addr, Const(0, 4),
+                # command, 24-bit byte address = {base, word address, 0}
+                sh_out.eq(Cat(Const(0, 1), addr, Const(self.base >> 20, 4),
                               Const(READ_CMD, 8))),
                 nbits.eq(48),
                 next_addr.eq(addr + 1),

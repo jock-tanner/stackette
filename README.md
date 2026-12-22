@@ -30,9 +30,22 @@ $> pip install -r requirements.txt
 $> python cpu.py
 ```
 
-`flashtool` folder contains necessary tools to write binaries to an MX25L8005
-or compatible SPI Flash memory. Alternatively, you can use any capable ROM
-programmer.
+The system's flash (1 MiB, read only) is the on-board EPCS64: the second
+megabyte of its 8 MiB, the first one holds the FPGA configuration
+(`de0nano_epcs.py`; the chip is reached through the ASMI block of the FPGA, no
+wiring is needed). Write the flash image there with `flashtool`: load the
+programmer design (`python flashtool/de0nano_flash_programmer.py`, the UART pins
+are the ones of the CPU design), then
+
+```shell
+$> python flashtool/flashtool.py /dev/ttyUSB0 write flash.bin
+```
+
+The offsets are the ones the CPU sees, 0 is the start of the window, and the tool
+never goes outside it, so the configuration is safe. An MX25L8005 on the GPIO
+header (`de0nano_spi_flash.py`) still works as the flash of the programmer
+and the bring-up designs: `--gpio` for the programmer design, `--chip mx25l8005`
+for the tool.
 
 Consult the [docs](docs) on how to connect the peripherals to the board.
 

@@ -1775,7 +1775,7 @@ class CPUTop(Elaboratable):
         from de0nano_ide import DE0NanoIDEPins
         from de0nano_sdram import DE0NanoSDRAM
         from de0nano_spi_ethernet import DE0NanoSPIEtherPins
-        from de0nano_spi_flash import DE0NanoSPIFlash
+        from de0nano_epcs import DE0NanoEPCS
         from ide_pio import IDEPio
         from system import System
         from spi_master import SPIMaster
@@ -1786,7 +1786,7 @@ class CPUTop(Elaboratable):
 
         # connect the system to the memories and the UART
         m.submodules.sdram = sdram = DE0NanoSDRAM()
-        m.submodules.flash = flash = DE0NanoSPIFlash()
+        m.submodules.flash = flash = DE0NanoEPCS()
         m.submodules.uart = uart = UART(divisor=round(50_000_000 / 115_200))
         connect(m, flash.bus, system.flash)
         connect(m, sdram.bus, system.ram)
