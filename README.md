@@ -11,7 +11,7 @@ supported with real-time microkernel OSes in mind. Read more:
 
 This Repository contains a design for SoC with a CPU, obligatory MMU,
 and a minimal set of peripheral devices: serial port, timer, SDRAM controller,
-and an SPI Flash controller. All currently implemented features takes up to
+and a controller for the on-board EPCS64 flash. All currently implemented features takes up to
 11500 LUTs.
 
 The SoC is implemented for the
@@ -42,10 +42,7 @@ $> python flashtool/flashtool.py /dev/ttyUSB0 write flash.bin
 ```
 
 The offsets are the ones the CPU sees, 0 is the start of the window, and the tool
-never goes outside it, so the configuration is safe. An MX25L8005 on the GPIO
-header (`de0nano_spi_flash.py`) still works as the flash of the programmer
-and the bring-up designs: `--gpio` for the programmer design, `--chip mx25l8005`
-for the tool.
+never goes outside it, so the configuration is safe.
 
 Consult the [docs](docs) on how to connect the peripherals to the board.
 

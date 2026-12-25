@@ -1,7 +1,7 @@
 """
-Test of flashtool.py against a software model of the bridge and the chips
-(MX25L8005 and EPCS64: WEL and WIP bits, 1->0 only programming, page wrap, block
-protection, the sector size, the data below the window). Plain Python:
+Test of flashtool.py against a software model of the bridge and the EPCS64
+(WEL and WIP bits, 1->0 only programming, page wrap, block protection, the
+sector size, the data below the window). Plain Python:
 python flashtool_test.py
 """
 import os
@@ -12,8 +12,7 @@ import flashtool
 
 
 class FakeChip:
-    def __init__(self, profile, size):
-        self.profile = profile
+    def __init__(self, size=8 << 20):
         self.mem = bytearray(b'\xff' * size)
         self.sr = 0
         self.busy_polls = 0
@@ -29,24 +28,20 @@ class FakeChip:
         if c[:1] == bytes([flashtool.CMD_WREN]):
             self.sr |= 2
         elif c[:1] == bytes([flashtool.CMD_WRSR]) and self.sr & 2:
-            bp = self.profile.sr_bp
+            bp = flashtool.SR_BP
             self.sr = self.sr & ~bp | c[1] & bp
             self.sr &= ~2
             self.busy_polls = 2
-        elif c[:1] == bytes([self.profile.cmd_se]) and self.sr & 2:
-            n = self.profile.sector
+        elif c[:1] == bytes([flashtool.CMD_SE]) and self.sr & 2:
+            n = flashtool.SECTOR
             a = (c[1] << 16 | c[2] << 8 | c[3]) & ~(n - 1)
-            assert not self.sr & self.profile.sr_bp
+            assert not self.sr & flashtool.SR_BP
             self.mem[a:a + n] = b'\xff' * n
             self.sr &= ~2
             self.busy_polls = 5
             self.erases += 1
-        elif c[:1] == bytes([flashtool.CMD_CE]) and self.sr & 2:
-            self.mem[:] = b'\xff' * len(self.mem)
-            self.sr &= ~2
-            self.busy_polls = 9
         elif c[:1] == bytes([flashtool.CMD_PP]) and self.sr & 2 and len(c) > 4:
-            assert not self.sr & self.profile.sr_bp
+            assert not self.sr & flashtool.SR_BP
             a = c[1] << 16 | c[2] << 8 | c[3]
             page = a & ~0xff
             assert len(c) - 4 <= 256
@@ -65,9 +60,9 @@ class FakeChip:
         n = len(c)
         op = c[0]
         if op == flashtool.CMD_RDID:
-            return ([0] + list(self.profile.ids[0]))[n - 1] if n <= 4 else 0xff
+            return ([0] + list(flashtool.IDS[0]))[n - 1] if n <= 4 else 0xff
         if op == flashtool.CMD_RES:
-            return self.profile.signature or 0xff if n == 5 else 0
+            return flashtool.SIGNATURE or 0xff if n == 5 else 0
         if op == flashtool.CMD_RDSR:
             if n == 1:
                 return 0
@@ -126,16 +121,12 @@ def run(chip, *argv):
     flashtool.main(['port', *argv], port=FakeSerial(chip))
 
 
-def make(name):
-    profile = flashtool.CHIPS[name]
-    chip = FakeChip(profile, 1 << 20 if name == 'mx25l8005' else 8 << 20)
-    return chip, profile.base, ['--chip', name]
-
-
-def test_chip(name):
+def test_chip():
     rng = random.Random(5)
-    chip, base, opt = make(name)
-    sector = chip.profile.sector
+    chip = FakeChip()
+    base = flashtool.BASE
+    opt = []
+    sector = flashtool.SECTOR
     tmp = tempfile.mkdtemp()
     path = os.path.join(tmp, 'a.bin')
     if base:    # the FPGA configuration below the window
@@ -166,7 +157,6 @@ def test_chip(name):
     a = base + 0x2100
     assert m[a:a + 3000] == data2
     assert m[:a] == before[:a]
-    assert m[a + 3000:] == before[a + 3000:] or sector > 4096   # a bigger sector is rewritten whole
     assert m[a + 3000:base + sector] == before[a + 3000:base + sector]
     assert chip.erases == 1      # 0x2100..0x2cb8 is inside one sector
 
@@ -177,11 +167,11 @@ def test_chip(name):
     assert chip.erases == erases and m[a:a + 3000] == bytes(3000)
 
     # block protection is cleared
-    chip.sr |= chip.profile.sr_bp
+    chip.sr |= flashtool.SR_BP
     open(path, 'wb').write(b'\x55' * 300)
     run(chip, 'write', path, '--offset', '0x80000', *opt)
     a = base + 0x80000
-    assert m[a:a + 300] == b'\x55' * 300 and not chip.sr & chip.profile.sr_bp
+    assert m[a:a + 300] == b'\x55' * 300 and not chip.sr & flashtool.SR_BP
 
     # read back through the tool, verify
     out = os.path.join(tmp, 'b.bin')
@@ -215,7 +205,7 @@ def test_chip(name):
     assert bytes(m[:base]) == config
 
     # a wrong chip is refused
-    chip2, _, _ = make(name)
+    chip2 = FakeChip()
     chip2.shift = lambda byte: 0
     try:
         run(chip2, 'id', *opt)
@@ -226,15 +216,14 @@ def test_chip(name):
 
 def test_epcs_signature():
     """A chip without RDID (answers 00 00 00) is fine if its signature is 0x16."""
-    chip, _, opt = make('epcs64')
+    chip, opt = FakeChip(), []
     shift = chip.shift
     chip.shift = lambda byte: 0 if chip.cmd and chip.cmd[0] == flashtool.CMD_RDID else shift(byte)
     run(chip, 'id', *opt)
 
 
 def test_all():
-    for name in flashtool.CHIPS:
-        test_chip(name)
+    test_chip()
     test_epcs_signature()
     print('flashtool tests passed')
 

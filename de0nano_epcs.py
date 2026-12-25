@@ -26,8 +26,7 @@ The ASMI block needs a short time after the configuration before it can be
 used, so the port does not accept a request for STARTUP_CYCLES clocks after
 the reset of the design.
 
-DE0NanoEPCS has the same shape as DE0NanoSPIFlash (one read only MemoryPort,
-`bus`), so it plugs into the same system.flash connection.
+DE0NanoEPCS is one read only MemoryPort, `bus`, the system.flash connection.
 """
 from amaranth import Instance, Module, Signal
 from amaranth.lib.wiring import Component, In, connect

@@ -1,13 +1,13 @@
 """
-Read-only SPI NOR flash reader (MX25L8005 and compatible) behind a MemoryPort.
+Read-only SPI NOR flash reader (the EPCS64) behind a MemoryPort.
 
 Platform independent: it only talks to an SPIFlashPins signature. See
-de0nano_spi_flash.py for the board pin mapping.
+de0nano_epcs.py for the board mapping.
 
   * The window is 1 MiB = 512 Ki words of 16 bit, so the word address is 19
     bits. `base` is where the window starts in the chip, a multiple of 1 MiB
-    (the 24-bit SPI address is {base, word address, 0}): 0 for the MX25L8005,
-    1 MiB for the EPCS64 whose first megabyte holds the FPGA configuration.
+    (the 24-bit SPI address is {base, word address, 0}): the EPCS64 has the FPGA
+    configuration in its first megabyte, and de0nano_epcs.py gives 1 MiB.
   * Words are little-endian: the byte at the even address is the low byte.
   * Only reads are supported. A write request is accepted and silently
     dropped. Byte enables are ignored (every read returns a full word).
