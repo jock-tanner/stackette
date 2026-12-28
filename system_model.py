@@ -17,6 +17,7 @@ import argparse
 import sys
 
 from cpu_model import Ref, junk, sext
+from epcs_model import EPCS
 
 CODE, RSTACK, PSTACK, DATA = range(4)
 FLASH_PAGE = 0x2000
@@ -54,6 +55,10 @@ class SystemModel(Ref):
         super().__init__()
         self.cycles = cycles
         self.flash = bytes(flash)
+        self.epcs = EPCS(self.flash)    # the flash is the window of the chip
+        self.fl_cs = 0
+        self.fl_div = 1
+        self.fl_result = 0
         self.ram = {}
         self.out = bytearray()
         self.uart_in = []
@@ -127,10 +132,7 @@ class SystemModel(Ref):
             a = page << 12 | off
             return self.ram.get(a >> 1, junk(a))
         if FLASH_PAGE <= page < FLASH_PAGE + FLASH_PAGES:
-            i = (page - FLASH_PAGE) << 12 | off
-            if i + 1 < len(self.flash):
-                return self.flash[i] | self.flash[i + 1] << 8
-            return 0xffff
+            return self.epcs.window_word((page - FLASH_PAGE) << 12 | off)
         if page == PERIPH_PAGE:
             return self.periph_rd(off)
         raise KeyError(page)
@@ -183,7 +185,7 @@ class SystemModel(Ref):
         try:
             if s and not a & 1:
                 page, off = self.translate(self.space, a, FAULT_MEM)
-                if page == PERIPH_PAGE and 0x040 <= off < 0x048:
+                if page == PERIPH_PAGE and 0x040 <= off < 0x050:
                     self.periph_wr(off, v & 0xff, True)
                     return
             super().wr(a, s, v)
@@ -242,6 +244,8 @@ class SystemModel(Ref):
             return (self.id, self.fault_ip, self.fault_addr)[k - 7] if k < 10 else 0
         if 0x040 <= off < 0x048:
             return self.spi_rd(off)
+        if 0x048 <= off < 0x050:
+            return self.flashctl_rd(off)
         if 0x080 <= off < 0x0c0:
             return self.ide_rd((off - 0x080) >> 1)
         if 0x100 <= off < 0x200:
@@ -275,6 +279,8 @@ class SystemModel(Ref):
                 self.saved[n] = v & (0x1f if n == 'sw' else 0xffff)
         elif 0x040 <= off < 0x048:
             self.spi_wr(off, v, byte)
+        elif 0x048 <= off < 0x050:
+            self.flashctl_wr(off, v, byte)
         elif 0x080 <= off < 0x0c0:
             self.ide_wr((off - 0x080) >> 1, v)
         elif 0x100 <= off < 0x200:
@@ -322,6 +328,35 @@ class SystemModel(Ref):
             self.spi_cs = cs
         elif off == 0x044:
             self.spi_div = v & 0xff
+
+    # the SPI master of the flash chip (de0nano_epcs.py, the registers of
+    # spi_master.py): the chip is epcs_model.EPCS
+
+    def flashctl_rd(self, off):
+        if off == 0x048:
+            return self.fl_result
+        if off == 0x04a:
+            return self.fl_cs
+        if off == 0x04c:
+            return self.fl_div
+        return 0
+
+    def flashctl_wr(self, off, v, byte):
+        chip = self.epcs
+        if off == 0x048:
+            data = [v & 0xff] if byte else [v & 0xff, v >> 8 & 0xff]
+            r = [chip.xfer(b) if self.fl_cs else 0 for b in data]
+            self.fl_result = r[0] | (r[1] << 8 if len(r) > 1 else 0)
+            self.clock(len(data) * 16 * (max(self.fl_div, 1) + 1))
+        elif off == 0x04a:
+            cs = v & 1
+            if cs and not self.fl_cs:
+                chip.select()
+            elif not cs and self.fl_cs:
+                chip.deselect()
+            self.fl_cs = cs
+        elif off == 0x04c:
+            self.fl_div = v & 0xff
 
     # the IDE host (ide_pio.py): a cycle on the bus is done at once, and the
     # timer is clocked for the time that it takes

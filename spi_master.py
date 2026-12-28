@@ -1,6 +1,7 @@
 """
-SPI master for the ENC28J60 (SPI mode 0, MSB first). The pins belong to this
-one chip, so the chip select timing of its datasheet (DS39662, table 16-3) is
+SPI master for the ENC28J60 (SPI mode 0, MSB first; a second one drives the
+EPCS64, de0nano_epcs.py, which takes the same timing). The pins belong to one
+chip, so the chip select timing of its datasheet (DS39662, table 16-3) is
 done here: the time from CS_N low to the first clock, the time from the last
 clock to CS_N high, and the time CS_N stays high between two commands.
 
