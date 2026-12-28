@@ -30,6 +30,8 @@ import argparse
 import sys
 import time
 
+from serial import Serial
+
 CS_HIGH = 0x00
 CS_LOW = 0x01
 XFER = 0x02
@@ -220,11 +222,7 @@ class Flash:
 
 
 def open_port(name, baud):
-    try:
-        import serial
-    except ImportError:
-        sys.exit('the pyserial package is needed: pip install pyserial')
-    return serial.Serial(name, baud, timeout=2)
+    return Serial(name, baud, timeout=2)
 
 
 def number(text):
