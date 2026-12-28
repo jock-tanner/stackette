@@ -51,6 +51,11 @@ class SPIFlashPins(wiring.Signature):
 class SPIFlashReader(wiring.Component):
     bus: In(MemoryPort(FLASH_ADDR_WIDTH))
     spi: Out(SPIFlashPins())
+    # `park` asks the reader to let go of the pins: it closes an open READ,
+    # takes no new request (ready is low) and raises `parked` when CS# is high
+    # and it is idle. It starts again when `park` is low.
+    park: In(1)
+    parked: Out(1)
 
     def __init__(self, *, half_period=2, cs_high_cycles=8, base=0):
         super().__init__()
@@ -102,16 +107,19 @@ class SPIFlashReader(wiring.Component):
         with m.FSM():
             with m.State('IDLE'):
                 # Chip deselected. Writes are accepted and dropped.
-                m.d.comb += req.ready.eq(1)
-                with m.If(req.valid & ~req.we):
+                m.d.comb += [req.ready.eq(~self.park), self.parked.eq(1)]
+                with m.If(req.valid & ~req.we & ~self.park):
                     m.d.sync += begin(req.addr)
                     m.next = 'XFER'
 
             with m.State('OPEN'):
                 # Chip still selected, SCLK idle low: a sequential read can
                 # continue without a new command.
-                m.d.comb += req.ready.eq(1)
-                with m.If(req.valid & ~req.we):
+                m.d.comb += req.ready.eq(~self.park)
+                with m.If(self.park):
+                    m.d.sync += [cs_n.eq(1), gap.eq(self.cs_high_cycles)]
+                    m.next = 'CLOSE'
+                with m.Elif(req.valid & ~req.we):
                     with m.If(req.addr == next_addr):
                         m.d.sync += [
                             sh_out.eq(0),
@@ -127,6 +135,13 @@ class SPIFlashReader(wiring.Component):
                             gap.eq(self.cs_high_cycles),
                         ]
                         m.next = 'GAP'
+
+            with m.State('CLOSE'):
+                # CS# high for the minimum time, then idle
+                with m.If(gap == 0):
+                    m.next = 'IDLE'
+                with m.Else():
+                    m.d.sync += gap.eq(gap - 1)
 
             with m.State('GAP'):
                 # Keep CS# high for a minimum time, then start the new READ.

@@ -1789,6 +1789,7 @@ class CPUTop(Elaboratable):
         m.submodules.flash = flash = DE0NanoEPCS()
         m.submodules.uart = uart = UART(divisor=round(50_000_000 / 115_200))
         connect(m, flash.bus, system.flash)
+        connect(m, flash.ctl, system.flashctl)
         connect(m, sdram.bus, system.ram)
         connect(m, uart.bus, system.uart)
         m.submodules.spi = spi = SPIMaster()
