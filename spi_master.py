@@ -66,6 +66,13 @@ class SPIMaster(Component):
     bus: In(MemoryPort(SPI_ADDR_WIDTH))
     pins: Out(SPIEtherPins())
     irq: Out(1)
+    # A master that shares its pins with another one: CS_N does not go low (the
+    # master stays in DESELECTED, a write of DATA waits) until `grant` is high,
+    # and `want` is high from the request of CS to the end of the time CS_N
+    # stays high after it: the pins are the master's from `grant` to the fall
+    # of `want`. Without this wiring `grant` is 1 and nothing changes.
+    grant: In(1, init=1)
+    want: Out(1)
 
     def __init__(self, *, clk_hz=50_000_000):
         super().__init__()
@@ -188,7 +195,7 @@ class SPIMaster(Component):
         # CS_N
         with m.Switch(cs_state):
             with m.Case(DESELECTED):
-                with m.If(cs_req):
+                with m.If(cs_req & self.grant):
                     m.d.sync += [
                         cs_state.eq(SETUP),
                         cs_cnt.eq(clocks(T_SETUP, self.clk_hz) - 1),
@@ -231,6 +238,7 @@ class SPIMaster(Component):
 
         # the pins
         m.d.comb += [
+            self.want.eq(cs_req | (cs_state != DESELECTED)),
             self.pins.cs_n.eq((cs_state == DESELECTED) | (cs_state == DISABLE)),
             self.pins.sclk.eq(sclk),
             self.pins.mosi.eq(tx[15]),

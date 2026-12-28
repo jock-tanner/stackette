@@ -9,6 +9,7 @@ memories and the UART stay outside:
     ram     SDRAM controller
     uart    the UART's register port
     spi     the register port of the SPI master
+    flashctl  the register port of the SPI master of the flash chip
     ide     the register port of the IDE host (ide_pio.py)
 
 cpu.CPUTop connects the real ones; tests connect behavioral models.
@@ -52,6 +53,7 @@ class System(wiring.Component):
     ram: Out(MemoryPort(HOST_ADDR_WIDTH))
     uart: Out(MemoryPort(UART_ADDR_WIDTH))
     spi: Out(MemoryPort(SPI_ADDR_WIDTH))
+    flashctl: Out(MemoryPort(SPI_ADDR_WIDTH))
     ide: Out(MemoryPort(IDE_ADDR_WIDTH))
     # interrupt lines of devices outside (line 1 and up; line 0 is the timer)
     irq_ext: In(N_LINES - 1)
@@ -104,6 +106,7 @@ class System(wiring.Component):
         connect(m, sel.periph, periph.bus)
         connect(m, flipped(self.uart), periph.uart)
         connect(m, flipped(self.spi), periph.spi)
+        connect(m, flipped(self.flashctl), periph.flashctl)
         connect(m, flipped(self.ide), periph.ide)
         connect(m, periph.intc, intc.bus)
         connect(m, periph.timer, timer.bus)
