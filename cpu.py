@@ -1824,5 +1824,6 @@ if __name__ == '__main__':
     DE0NanoPlatform().build(
         CPUTop(),
         do_program=True,
+        add_settings='set_global_assignment -name STRATIX_DEVICE_IO_STANDARD "3.3-V LVTTL"',
         add_constraints='derive_pll_clocks\nderive_clock_uncertainty\n',
     )
