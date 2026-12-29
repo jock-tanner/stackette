@@ -57,6 +57,7 @@ PAGE_PROGRAM_TIMEOUT = 0.2
 # configuration. 64 KiB sectors; M25P64 or S25FL064 inside, depending on the
 # production run.
 BASE = 1 << 20
+CHIP = 8 << 20
 SECTOR = 65536
 SR_BP = 0x1c        # block protection bits of the status register
 IDS = [bytes([0x20, 0x20, 0x17]), bytes([0x01, 0x02, 0x16])]   # answers to RDID
@@ -102,6 +103,7 @@ class Flash:
     def __init__(self, bridge, log=lambda text: None):
         self.bridge = bridge
         self.log = log
+        self.chip = False   # offsets are chip addresses (reading only)
 
     def jedec_id(self):
         return self.bridge.transaction(bytes([CMD_RDID, 0, 0, 0]))[1:]
@@ -126,6 +128,10 @@ class Flash:
 
     def address(self, offset, length=0):
         """The chip address of an offset in the window; nothing outside the window."""
+        if self.chip:
+            if offset < 0 or length < 0 or offset + length > CHIP:
+                raise FlashError(f'{offset:#x}+{length:#x} is outside the chip')
+            return offset
         if offset < 0 or length < 0 or offset + length > WINDOW:
             raise FlashError(
                 f'{offset:#x}+{length:#x} is outside the flash window of {WINDOW:#x} bytes'
@@ -238,6 +244,8 @@ def main(argv=None, port=None):
     ap.add_argument('--length', type=number)
     ap.add_argument('--baud', type=number, default=115200)
     ap.add_argument('--no-verify', action='store_true')
+    ap.add_argument('--chip', action='store_true',
+                    help='read or verify: the offset is a chip address (0 is the start of the FPGA configuration), not in the window')
     args = ap.parse_args(argv)
     if args.command in ('write', 'read', 'verify') and not args.file:
         ap.error(f'{args.command} needs a file')
@@ -245,13 +253,17 @@ def main(argv=None, port=None):
     if port is None:
         port = open_port(args.port, args.baud)
     flash = Flash(Bridge(port), log=print)
+    if args.chip:
+        if args.command not in ('read', 'verify'):
+            ap.error('--chip is for read and verify only')
+        flash.chip = True
     try:
         flash.bridge.sync()
         ident = flash.check_id()
         if args.command == 'id':
             print(f'EPCS64: flash ID {ident.hex()}, status {flash.status():#04x}')
         elif args.command == 'read':
-            length = args.length if args.length is not None else WINDOW - args.offset
+            length = args.length if args.length is not None else (CHIP if args.chip else WINDOW) - args.offset
             data = flash.read(args.offset, length)
             with open(args.file, 'wb') as f:
                 f.write(data)
