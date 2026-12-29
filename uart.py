@@ -40,6 +40,7 @@ off-chip.
 divisor = round(clk-rate / baud-rate), e.g. 50e6 / 115200 = 434.
 """
 from amaranth import *
+from amaranth.lib.fifo import SyncFIFO
 from amaranth.lib.wiring import Component, In, Out, Signature
 
 from memory_port import MemoryPort
@@ -67,12 +68,18 @@ class UARTCore(Elaboratable):
     divisor : int
         Set to ``round(clk-rate / baud-rate)``.
         E.g. ``12e6 / 115200`` = ``104``.
+    rx_depth : int
+        Received frames wait in a FIFO of this many entries until they are
+        read, so that a program that is busy for a while (a block of XMODEM
+        that is being stored, with no flow control) does not lose bytes. A
+        frame that finds the FIFO full is lost and the overrun flag is set.
     """
-    def __init__(self, divisor, data_bits=8):
+    def __init__(self, divisor, data_bits=8, rx_depth=1):
         assert divisor >= 4
 
         self.data_bits = data_bits
         self.divisor = divisor
+        self.rx_depth = rx_depth
 
         self.tx_o = Signal()
         self.rx_i = Signal()
@@ -140,11 +147,23 @@ class UARTCore(Elaboratable):
         with m.If(rx_phase == step):
             m.d.sync += rx_a1.eq(rx_sync[0])
 
+        m.submodules.rx_fifo = fifo = SyncFIFO(width=self.data_bits + 1, depth=self.rx_depth)
+        m.d.comb += [
+            self.rx_data.eq(fifo.r_data[:self.data_bits]),
+            self.rx_err.eq(fifo.r_data[self.data_bits]),
+            self.rx_rdy.eq(fifo.r_rdy),
+            fifo.r_en.eq(self.rx_ack & fifo.r_rdy),
+        ]
+        # The stop bit is in: hand the frame over (a frame that finds the
+        # FIFO full is lost).
+        rx_push = Signal()
+        m.d.comb += [
+            rx_push.eq((rx_count == 1) & (rx_phase == 0)),
+            fifo.w_data.eq(Cat(rx_next[1:-1], ~(~rx_next[0] & rx_next[-1]))),
+            fifo.w_en.eq(rx_push & fifo.w_rdy),
+        ]
         with m.If(self.rx_ack):
-            m.d.sync += [
-                self.rx_rdy.eq(0),
-                self.rx_ovf.eq(0),
-            ]
+            m.d.sync += self.rx_ovf.eq(0)
         with m.If(rx_count == 0):
             with m.If(~rx_sync[0]):
                 m.d.sync += [
@@ -163,18 +182,8 @@ class UARTCore(Elaboratable):
                 with m.If((rx_count == len(rx_shreg)) & rx_bit):
                     # not a start bit: a glitch
                     m.d.sync += rx_count.eq(0)
-                with m.If(rx_count == 1):
-                    # The stop bit is in: hand the frame over. A frame that
-                    # finds the holding register still full is lost.
-                    with m.If(self.rx_rdy & ~self.rx_ack):
-                        m.d.sync += self.rx_ovf.eq(1)
-                    with m.Else():
-                        m.d.sync += [
-                            self.rx_data.eq(rx_next[1:-1]),
-                            self.rx_err.eq(~(~rx_next[0] & rx_next[-1])),
-                            self.rx_rdy.eq(1),
-                            self.rx_ovf.eq(0),
-                        ]
+                with m.If(rx_push & ~fifo.w_rdy):
+                    m.d.sync += self.rx_ovf.eq(1)
 
         return m
 
@@ -185,17 +194,18 @@ class UART(Component):
     pins: Out(UARTPins())
     rx_avail: Out(1)  # a level for an interrupt line: STATUS bit 1
 
-    def __init__(self, divisor, data_bits=8):
+    def __init__(self, divisor, data_bits=8, rx_depth=256):
         assert data_bits <= 16, 'Registers are 16 bits wide!'
         super().__init__()
         self.divisor = divisor
         self.data_bits = data_bits
+        self.rx_depth = rx_depth
 
     def elaborate(self, platform):
         m = Module()
         req, resp = self.bus.req, self.bus.resp
 
-        m.submodules.core = core = UARTCore(self.divisor, self.data_bits)
+        m.submodules.core = core = UARTCore(self.divisor, self.data_bits, self.rx_depth)
         m.d.comb += [
             core.rx_i.eq(self.pins.rx),
             self.pins.tx.eq(core.tx_o),

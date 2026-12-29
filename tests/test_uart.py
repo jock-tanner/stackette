@@ -49,7 +49,7 @@ def test_sim_bus():
     """Register interface, with the TX pin looped back to RX."""
     from amaranth.sim import Simulator
 
-    uart = UART(divisor=5)
+    uart = UART(divisor=5, rx_depth=1)
     req, resp = uart.bus.req, uart.bus.resp
 
     sim = Simulator(uart)
@@ -234,8 +234,40 @@ def test_sim_noisy_line():
     assert got == data, got
 
 
+def test_sim_rx_fifo():
+    """Bytes that arrive while nobody reads wait in the FIFO, in order; the
+    ones that find it full are lost and the overrun flag says so."""
+    uart = UARTCore(divisor=8, rx_depth=16)
+    sim = Simulator(uart)
+    sim.add_clock(1e-6)
+    data = list(range(0x30, 0x30 + 20))
+    got = []
+
+    async def sender(ctx):
+        ctx.set(uart.rx_i, 1)
+        await ctx.tick().repeat(20)
+        for byte in data:
+            for bit in [0] + [(byte >> i) & 1 for i in range(8)] + [1]:
+                ctx.set(uart.rx_i, bit)
+                await ctx.tick().repeat(8)
+        await ctx.tick().repeat(50)
+        assert ctx.get(uart.rx_ovf)
+        while ctx.get(uart.rx_rdy):
+            got.append(ctx.get(uart.rx_data))
+            assert not ctx.get(uart.rx_err)
+            ctx.set(uart.rx_ack, 1)
+            await ctx.tick()
+            ctx.set(uart.rx_ack, 0)
+            await ctx.tick()
+
+    sim.add_testbench(sender)
+    sim.run()
+    assert got == data[:16], got
+
+
 if __name__ == '__main__':
     test_sim_core()
     test_sim_bus()
     test_sim_burst()
     test_sim_noisy_line()
+    test_sim_rx_fifo()
