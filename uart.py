@@ -120,7 +120,25 @@ class UARTCore(Elaboratable):
         rx_shreg = Signal(1 + self.data_bits + 1, init=-1)
         rx_count = Signal(range(len(rx_shreg) + 1))
         rx_next = Signal(len(rx_shreg))
-        m.d.comb += rx_next.eq(Cat(rx_shreg[1:], self.rx_i))
+        # The pin is asynchronous: two flip-flops first. Each bit is then
+        # decided by a majority of three samples, one eighth of a bit apart
+        # and centered on the middle of the bit, so a glitch does not make a
+        # wrong bit; a start bit that is not low in the middle is a glitch and
+        # the frame is dropped.
+        rx_sync = Signal(2, init=-1)
+        m.d.sync += rx_sync.eq(Cat(rx_sync[1], self.rx_i))
+        step = max(self.divisor // 8, 1)
+        rx_a0 = Signal(init=1)
+        rx_a1 = Signal(init=1)
+        rx_bit = Signal()
+        m.d.comb += [
+            rx_bit.eq((rx_a0 & rx_a1) | (rx_a0 & rx_sync[0]) | (rx_a1 & rx_sync[0])),
+            rx_next.eq(Cat(rx_shreg[1:], rx_bit)),
+        ]
+        with m.If(rx_phase == 2 * step):
+            m.d.sync += rx_a0.eq(rx_sync[0])
+        with m.If(rx_phase == step):
+            m.d.sync += rx_a1.eq(rx_sync[0])
 
         with m.If(self.rx_ack):
             m.d.sync += [
@@ -128,10 +146,10 @@ class UARTCore(Elaboratable):
                 self.rx_ovf.eq(0),
             ]
         with m.If(rx_count == 0):
-            with m.If(~self.rx_i):
+            with m.If(~rx_sync[0]):
                 m.d.sync += [
                     rx_count.eq(len(rx_shreg)),
-                    rx_phase.eq(self.divisor // 2),
+                    rx_phase.eq(self.divisor // 2 + step),
                 ]
         with m.Else():
             with m.If(rx_phase != 0):
@@ -142,6 +160,9 @@ class UARTCore(Elaboratable):
                     rx_count.eq(rx_count - 1),
                     rx_phase.eq(self.divisor - 1),
                 ]
+                with m.If((rx_count == len(rx_shreg)) & rx_bit):
+                    # not a start bit: a glitch
+                    m.d.sync += rx_count.eq(0)
                 with m.If(rx_count == 1):
                     # The stop bit is in: hand the frame over. A frame that
                     # finds the holding register still full is lost.

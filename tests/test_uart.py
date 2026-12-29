@@ -180,7 +180,62 @@ def test_sim_burst():
     print('Burst test passed.')
 
 
+def test_sim_noisy_line():
+    """One-cycle glitches in the bits, a sender 3% off the speed, glitches
+    while idle: the bytes come out right and nothing else."""
+    uart = UARTCore(divisor=64)
+    sim = Simulator(uart)
+    sim.add_clock(1e-6)
+    data = [0x00, 0xFF, 0x55, 0xAA, 0x1B, 0x80, 0x01, 0x7F] * 4
+    got = []
+
+    async def sender(ctx):
+        ctx.set(uart.rx_i, 1)
+        await ctx.tick().repeat(200)
+        k = 0
+        for byte in data:
+            bits = [0] + [(byte >> i) & 1 for i in range(8)] + [1]
+            for bit in bits:
+                n = 62 if byte & 1 else 66        # about 3% fast or slow
+                # a glitch of the other value, in the middle of some bits
+                ctx.set(uart.rx_i, bit)
+                if k % 7 == 3:
+                    await ctx.tick().repeat(n // 2 - 3)
+                    ctx.set(uart.rx_i, 1 - bit)
+                    await ctx.tick()
+                    ctx.set(uart.rx_i, bit)
+                    await ctx.tick().repeat(n - n // 2 + 2)
+                else:
+                    await ctx.tick().repeat(n)
+                k += 1
+            if k % 5 == 0:
+                # a glitch low on the idle line
+                await ctx.tick().repeat(20)
+                ctx.set(uart.rx_i, 0)
+                await ctx.tick()
+                ctx.set(uart.rx_i, 1)
+        await ctx.tick().repeat(400)
+
+    async def reader(ctx):
+        errs = 0
+        while True:
+            await ctx.tick()
+            if ctx.get(uart.rx_rdy):
+                errs += ctx.get(uart.rx_err)
+                got.append(ctx.get(uart.rx_data))
+                ctx.set(uart.rx_ack, 1)
+                await ctx.tick()
+                ctx.set(uart.rx_ack, 0)
+                assert errs == 0
+
+    sim.add_testbench(sender)
+    sim.add_testbench(reader, background=True)
+    sim.run()
+    assert got == data, got
+
+
 if __name__ == '__main__':
     test_sim_core()
     test_sim_bus()
     test_sim_burst()
+    test_sim_noisy_line()
