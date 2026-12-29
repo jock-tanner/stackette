@@ -231,6 +231,9 @@ def open_port(name, baud):
     return Serial(name, baud, timeout=2)
 
 
+REVERSED = [int(f'{b:08b}'[::-1], 2) for b in range(256)]
+
+
 def number(text):
     return int(text, 0)
 
@@ -244,6 +247,8 @@ def main(argv=None, port=None):
     ap.add_argument('--length', type=number)
     ap.add_argument('--baud', type=number, default=115200)
     ap.add_argument('--no-verify', action='store_true')
+    ap.add_argument('--rpd', action='store_true',
+                    help='with --chip verify: the file is an FPGA configuration (.rpd), whose bits in every byte are in the reverse order of the chip')
     ap.add_argument('--chip', action='store_true',
                     help='read or verify: the offset is a chip address (0 is the start of the FPGA configuration), not in the window')
     args = ap.parse_args(argv)
@@ -257,6 +262,8 @@ def main(argv=None, port=None):
         if args.command not in ('read', 'verify'):
             ap.error('--chip is for read and verify only')
         flash.chip = True
+    if args.rpd and not args.chip:
+        ap.error('--rpd needs --chip')
     try:
         flash.bridge.sync()
         ident = flash.check_id()
@@ -271,6 +278,8 @@ def main(argv=None, port=None):
         elif args.command in ('write', 'verify'):
             with open(args.file, 'rb') as f:
                 data = f.read()
+            if args.rpd:
+                data = bytes(REVERSED[b] for b in data)
             if args.command == 'write':
                 erased, programmed = flash.write(args.offset, data)
                 print(f'{erased} sectors erased, {programmed} pages programmed')
